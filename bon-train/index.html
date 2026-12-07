@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e0e0e">
+<title>Bon train ?</title>
+<style>
+/* VOICE : rassurant, net, lisible d'un coup d'œil dans un wagon
+   IDEA : un panneau d'affichage de quai
+   PICTURE : un grand voyant d'état (vert / rouge / gris) avec la ligne vers la gare
+   COLOUR and TYPE : blanc, noir, rouge signal, vert sûr ; Archivo
+   LAYOUT : une colonne, gros chiffres, boutons larges pour le pouce */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#666,#a5a5a5);--line:light-dark(#ddd,#2c2c2c);--panel:light-dark(#f3f3f3,#1a1a1a);--red:#e4002b;--ok:#0a8a43;--warn:#c27a00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.wrap{max-width:640px;margin:0 auto;padding:20px max(4vw,16px) 40px}
+header{border-top:6px solid var(--ink);padding-top:12px;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+h1{font-size:clamp(32px,9vw,46px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+.sub{color:var(--mut);margin:6px 0 20px}
+label{font-weight:700;display:block;margin:18px 0 6px}
+.row{display:flex;gap:8px}
+input,select{font:inherit;font-size:16px;width:100%;padding:12px;border:2px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink);min-height:48px}
+button{font:inherit;font-weight:700;min-height:48px;padding:10px 16px;border-radius:6px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.list{list-style:none;margin:8px 0 0;padding:0}
+.list li button{width:100%;text-align:left;background:var(--panel);color:var(--ink);border:1px solid var(--line);margin-bottom:6px;font-weight:600}
+.list small{display:block;color:var(--mut);font-weight:400}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chip{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.chip button{min-height:44px;border:0;border-radius:0;background:var(--panel);color:var(--ink);font-weight:600;padding:8px 14px}
+.chip button.x{padding:8px 12px;color:var(--mut)}
+.note{color:var(--mut);font-size:14px}
+.alert{background:#fff3cd;color:#5c4400;border-left:6px solid var(--warn);padding:12px;border-radius:4px;margin:12px 0;font-size:15px}
+#track{display:none}
+.board{border-radius:10px;padding:22px 20px;color:#fff;background:#4a4a4a;transition:background .4s}
+.board.ok{background:var(--ok)}.board.bad{background:var(--red)}.board.wait{background:#4a4a4a}.board.arr{background:#0b5cad}
+.verdict{font-size:clamp(30px,8.5vw,44px);line-height:1.05;font-weight:800;margin:0}
+.why{margin:8px 0 0;font-size:17px;opacity:.95}
+.track-svg{display:block;width:100%;height:56px;margin-top:16px}
+.dest{font-size:20px;font-weight:700;margin:18px 0 4px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:3px solid var(--ink);margin-top:10px}
+.grid div{padding:10px 4px;border-bottom:1px solid var(--line)}
+.grid b{display:block;font-size:clamp(24px,7vw,34px);line-height:1.1;white-space:nowrap}
+.grid span{color:var(--mut);font-size:13px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.acts>*{flex:1 1 140px}
+details{margin-top:26px;border-top:1px solid var(--line);padding-top:12px}
+summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
+details p,details li{color:var(--mut);font-size:15px}
+@media(prefers-reduced-motion:reduce){.board{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>Bon train ?</h1></header>
+<p class="sub">Vérifie par GPS que vous allez bien vers votre gare, et vous prévient avant l'arrivée.</p>
+<div id="secure" class="alert" hidden>Cette page n'est pas ouverte en <b>https</b> : la plupart des téléphones y bloquent le GPS. Voir « Comment l'installer » en bas.</div>
+
+<section id="setup">
+  <label for="q">Gare d'arrivée</label>
+  <form id="f" class="row"><input id="q" placeholder="ex. Metz-Ville, Lyon Part-Dieu…" autocomplete="off"><button>Chercher</button></form>
+  <p id="msg" class="note"></p>
+  <ul id="res" class="list"></ul>
+  <div id="favWrap" hidden><label>Mes gares enregistrées (fonctionnent sans réseau)</label><div id="favs" class="chips"></div></div>
+  <label for="thr">Me prévenir à</label>
+  <select id="thr"><option value="1">1 km de la gare</option><option value="2" selected>2 km de la gare</option><option value="4">4 km de la gare</option><option value="8">8 km de la gare</option></select>
+</section>
+
+<section id="track">
+  <div id="board" class="board wait">
+    <p id="verdict" class="verdict">Recherche du GPS…</p>
+    <p id="why" class="why">Gardez la page ouverte.</p>
+    <svg class="track-svg" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="10" y1="28" x2="290" y2="28" stroke="#fff" stroke-opacity=".5" stroke-width="4" stroke-dasharray="10 6"/>
+      <rect x="276" y="14" width="18" height="28" rx="3" fill="#fff"/>
+      <circle id="dot" cx="10" cy="28" r="10" fill="#fff"/>
+    </svg>
+  </div>
+  <p class="dest" id="destName"></p>
+  <div class="grid">
+    <div><b id="dist">–</b><span>distance</span></div>
+    <div><b id="spd">–</b><span>vitesse</span></div>
+    <div><b id="eta">–</b><span>arrivée estimée</span></div>
+  </div>
+  <p class="note" id="acc"></p>
+  <div class="acts"><button id="test" class="ghost">Tester l'alarme</button><button id="stop">Arrêter</button></div>
+</section>
+
+<details><summary>Comment ça marche</summary>
+<ul>
+<li><b>Distance</b> : distance à vol d'oiseau entre votre position GPS et la gare (formule de Haversine, rayon terrestre 6 371 km).</li>
+<li><b>Direction</b> : on compare la distance d'il y a environ 45 à 90 secondes avec celle d'aujourd'hui. Vitesse de rapprochement = baisse de distance ÷ temps écoulé. Si ce rapprochement représente plus de 35 % de votre vitesse réelle, le voyant passe au vert ; s'il s'agit d'un éloignement de plus de 35 %, au rouge. Entre les deux (courbe de la voie), on attend.</li>
+<li><b>Arrivée estimée</b> : distance restante ÷ vitesse de rapprochement. Indicatif : les arrêts intermédiaires ne sont pas comptés.</li>
+<li><b>Gare dépassée</b> : si vous êtes passé à moins de 600 m de la gare puis vous en éloignez de plus de 1,5 km en roulant, alarme rouge.</li>
+<li>Limite : l'appli ne connaît pas les horaires. Elle confirme la direction, pas que le train s'arrête à votre gare ; l'alerte « gare dépassée » sert de filet de sécurité.</li>
+</ul></details>
+<details><summary>Comment l'installer sur le téléphone</summary>
+<p>Le GPS du navigateur n'est autorisé que sur une page en https. Le plus simple : aller sur <b>app.netlify.com/drop</b> depuis un ordinateur, y glisser ce fichier, puis ouvrir le lien obtenu sur le téléphone et l'ajouter à l'écran d'accueil.</p>
+<p>Sans réseau : le GPS fonctionne, mais la recherche de gare a besoin d'internet. Enregistrez vos gares à l'avance (étoile) pour les retrouver hors connexion. Sur iPhone, l'écran doit rester allumé pendant le suivi.</p>
+</details>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const R=6371, WIN=90, MINDT=40;
+let dest=null, watch=null, samples=[], minD=Infinity, approached=false, missed=false, ac=null, lock=null;
+
+if(!window.isSecureContext) $('secure').hidden=false;
+
+const hav=(a,b,c,d)=>{const r=x=>x*Math.PI/180,dl=r(c-a),dn=r(d-b),h=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h));};
+const fmtD=d=>d<1?Math.round(d*1000)+' m':(d<10?d.toFixed(1).replace('.',','):Math.round(d))+' km';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function getFavs(){try{return JSON.parse(localStorage.getItem('bt-favs')||'[]')}catch(e){return []}}
+function setFavs(f){try{localStorage.setItem('bt-favs',JSON.stringify(f))}catch(e){}renderFavs()}
+function renderFavs(){
+  const f=getFavs();$('favWrap').hidden=!f.length;
+  $('favs').innerHTML=f.map((s,i)=>`<span class="chip"><button data-go="${i}">${esc(s.name)}</button><button class="x" data-del="${i}" aria-label="Retirer ${esc(s.name)}">✕</button></span>`).join('');
+}
+$('favs').addEventListener('click',e=>{
+  const g=e.target.closest('[data-go]'),d=e.target.closest('[data-del]'),f=getFavs();
+  if(g)start(f[+g.dataset.go]);
+  if(d){f.splice(+d.dataset.del,1);setFavs(f)}
+});
+
+let found=[];
+async function photon(q,tags){
+  const t=tags?'&osm_tag=railway:station&osm_tag=railway:halt&osm_tag=public_transport:station':'';
+  const r=await fetch('https://photon.komoot.io/api/?lang=fr&limit=8&q='+encodeURIComponent(q)+t);
+  if(!r.ok)throw new Error();
+  return (await r.json()).features||[];
+}
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  $('msg').textContent='Recherche…';$('res').innerHTML='';
+  try{
+    let fs=await photon(q,true);
+    if(!fs.length)fs=await photon('gare '+q,false);
+    found=fs.map(x=>{const p=x.properties;return{name:p.name||q,where:[p.city,p.state,p.country].filter(Boolean).join(', '),lat:x.geometry.coordinates[1],lon:x.geometry.coordinates[0]}});
+    $('msg').textContent=found.length?'Touchez votre gare pour lancer le suivi. ☆ pour l’enregistrer.':'Aucune gare trouvée. Essayez un autre nom.';
+    $('res').innerHTML=found.map((s,i)=>`<li class="row"><button data-i="${i}">${esc(s.name)}<small>${esc(s.where)}</small></button><button class="ghost" data-fav="${i}" aria-label="Enregistrer ${esc(s.name)}" style="flex:none;width:56px">☆</button></li>`).join('');
+  }catch(err){$('msg').textContent='Pas de réseau pour chercher. Utilisez une gare enregistrée.'}
+});
+$('res').addEventListener('click',e=>{
+  const b=e.target.closest('[data-i]'),f=e.target.closest('[data-fav]');
+  if(b)start(found[+b.dataset.i]);
+  if(f){const s=found[+f.dataset.fav],l=getFavs();if(!l.some(x=>x.name===s.name&&Math.abs(x.lat-s.lat)<1e-4))l.push({name:s.name,lat:s.lat,lon:s.lon});setFavs(l);f.textContent='★'}
+});
+
+function beep(){
+  try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();
+    [0,.35,.7].forEach(t=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.3,ac.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+t+.3);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.3)});
+  }catch(e){}
+  try{navigator.vibrate&&navigator.vibrate([500,200,500,200,900])}catch(e){}
+}
+async function keepAwake(){try{if('wakeLock' in navigator)lock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(watch!==null&&document.visibilityState==='visible')keepAwake()});
+
+function show(cls,v,w){const b=$('board');b.className='board '+cls;$('verdict').textContent=v;$('why').textContent=w}
+
+function start(s){
+  if(!s)return;
+  if(!('geolocation' in navigator)){$('msg').textContent='Ce navigateur ne donne pas accès au GPS.';return}
+  dest=s;samples=[];minD=Infinity;approached=false;missed=false;
+  try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  keepAwake();
+  $('setup').hidden=true;$('track').style.display='block';$('destName').textContent='→ '+s.name;
+  show('wait','Recherche du GPS…','Autorisez la localisation si le téléphone le demande.');
+  watch=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:3000,timeout:30000});
+}
+function stop(){
+  if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;
+  try{lock&&lock.release()}catch(e){}lock=null;
+  $('track').style.display='none';$('setup').hidden=false;
+}
+$('stop').addEventListener('click',stop);
+$('test').addEventListener('click',beep);
+function onErr(e){show('wait','GPS indisponible',e.code===1?'Localisation refusée : autorisez-la dans les réglages du navigateur.':'Signal introuvable. Rapprochez-vous d’une fenêtre.')}
+
+function onPos(p){
+  const c=p.coords,t=p.timestamp/1000,d=hav(c.latitude,c.longitude,dest.lat,dest.lon);
+  $('acc').textContent='Précision GPS : ± '+Math.round(c.accuracy)+' m';
+  if(c.accuracy>300){show('wait','Signal GPS faible','Précision insuffisante pour le moment, patientez.');return}
+  samples.push({t,d,lat:c.latitude,lon:c.longitude});
+  while(samples.length>2&&t-samples[1].t>WIN)samples.shift();
+  minD=Math.min(minD,d);
+  const frac=Math.max(0,Math.min(1,1-d/Math.max(d,samples[0].d,1)));
+  $('dot').setAttribute('cx',10+frac*256);
+  $('dist').textContent=fmtD(d);
+
+  const o=samples[0],dt=t-o.t;
+  let moved=null,closing=null;
+  if(dt>=MINDT){moved=hav(o.lat,o.lon,c.latitude,c.longitude)/dt*3600;closing=(o.d-d)/dt*3600}
+  const spd=c.speed!=null&&c.speed>=0?c.speed*3.6:moved;
+  $('spd').textContent=spd==null?'–':Math.round(spd)+' km/h';
+  $('eta').textContent=closing>10?(()=>{const m=Math.round(d/closing*60),a=new Date(Date.now()+m*60000);return a.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})})():'–';
+
+  if(!missed&&minD<.6&&d>minD+1.5&&moved>20){missed=true;beep()}
+  if(missed){show('bad','Gare dépassée','Vous êtes passé près de '+dest.name+' et vous vous en éloignez. Descendez au prochain arrêt.');return}
+  if(d<.4&&(moved==null||moved<15)){show('arr','Vous êtes arrivé','Vous êtes à '+dest.name+'.');return}
+  if(!approached&&d<=+$('thr').value){approached=true;beep()}
+  if(approached){show('arr','Préparez-vous à descendre',dest.name+' est à '+fmtD(d)+'.');return}
+  if(dt<MINDT){show('wait','Analyse en cours…','Il faut environ une minute de roulage pour confirmer la direction.');return}
+  if(moved<8){show('wait','Train à l’arrêt','La direction sera vérifiée dès que le train repartira.');return}
+  const ratio=closing/moved;
+  if(ratio>.35)show('ok','Bonne direction','Vous vous rapprochez de '+dest.name+' ('+Math.round(closing)+' km/h de rapprochement).');
+  else if(ratio<-.35)show('bad','Mauvaise direction','Vous vous éloignez de '+dest.name+'. Vérifiez votre train auprès du contrôleur.');
+  else show('wait','Direction à confirmer','La voie fait une courbe, la vérification continue.');
+}
+renderFavs();
+}
+</script>
+</body>
+</html>
